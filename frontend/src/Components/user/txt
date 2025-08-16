@@ -1,0 +1,13 @@
+
+
+Para mapagana ang app, same lang ang proseso sa pag-setup ng bawat folder at pag-install ng dependencies. Pero, siguraduhin na lahat ng IP address na naka-hardcode sa project ay papalitan ng current IP address mo.  
+
+Makikita mo ang current IP address mo kapag nag-run ka ng `npm start` sa frontend—lalabas ito mismo sa Expo. Kopyahin ang IP address na lumabas at palitan ang lumang IP sa lahat ng files na need, for example API endpoints sa frontend at backend configurations.  
+then Kapag na-update mo na ang IP address sa lahat, puwede mo na ulit i-run ang frontend (`npm start`), backend (`npm start`), Python app (`python app.py`), at YOLOv8 (`uvicorn app:app`).  
+
+
+once nama extract ang ZIP file, i-run ang mga folder na nasa system but in the different terminal. first is, open terminal then pumunta sa `frontend` folder gamit ang `cd frontend`, pagkatapos ay irun ito gamit ang `npm start`. Next, open new terminal para sa backend, pumunta sa `backend` folder gamit ang `cd backend`, then run gamit ang `npm start`. Para naman sa Python, open new terminal, pumunta sa `python` folder gamit ang `cd python`, i-activate ang virtual environment gamit ang `venv/Scripts/Activate`, at irun using `python app.py`. then last, sa YOLOv8, open new terminal, go to the `yolov8` folder gamit ang `cd yolov8`, i-activate ang virtual environment gamit ang `.venv/Scripts/Activate`, at i-run ito using `uvicorn app:app`. then okay nayun 
+
+
+Kapag galing GitHub ang project, halos same lang ang proseso sa pag-open ng bawat folder, pero bago mo ito i-run, kailangan mo munang i-download at i-install ang mga dependencies.  
+Una, i-clone ang repository gamit ang `git clone <repo-link>` at pumunta sa project folder gamit ang `cd <project-folder>`. Pagkatapos, para sa backend, pumunta sa `backend` folder gamit ang `cd backend`, i-initialize ito gamit ang `npm init -y`, at i-install ang dependencies gamit ang `npm install`. Para naman sa frontend, pumunta sa `frontend` folder gamit ang `cd frontend`, at i-install ang dependencies gamit ang `npm install`. Para sa YOLOv8 at Python app, magbukas ng panibagong terminal at pumunta sa respective folder, halimbawa, sa `yolov8` gamit ang `cd yolov8` o sa `python` gamit ang `cd python`. I-activate ang virtual environment gamit ang `venv/Scripts/Activate`, tapos i-install ang mga kinakailangang dependencies gamit ang `pip install -r requirements.txt`. Kapag na-install na lahat ng dependencies, puwede mo nang i-run ang bawat service sa kanilang terminal. Para sa frontend, `npm start`, para sa backend, `npm start`, para sa Python app, `python app.py`, at para sa YOLOv8, `uvicorn app:app`. Kapag nagawa mo na ang lahat ng ito, dapat gumana na nang maayos ang buong system.

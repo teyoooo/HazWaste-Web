@@ -1,0 +1,2011 @@
+import React, { useEffect, useState, useRef } from "react";
+import axios from "axios";
+import { Bar, Line, Pie, Doughnut, PolarArea } from "react-chartjs-2";
+import {
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  Title,
+  Tooltip,
+  Legend,
+  ArcElement,
+  PointElement,
+  LineElement,
+  RadialLinearScale,
+} from "chart.js";
+import html2canvas from "html2canvas";
+import jsPDF from "jspdf";
+
+// Register all required components
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  Title,
+  Tooltip,
+  Legend,
+  ArcElement,
+  PointElement,
+  LineElement,
+  RadialLinearScale
+);
+
+const ReportsCharts = () => {
+  const [reports, setReports] = useState([]);
+  const [filteredReports, setFilteredReports] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
+  
+  // Filter states
+  const [dateRange, setDateRange] = useState({ start: "", end: "" });
+  const [selectedStatus, setSelectedStatus] = useState("");
+  const [selectedClass, setSelectedClass] = useState("");
+  const [selectedLocation, setSelectedLocation] = useState("");
+  const [minConfidence, setMinConfidence] = useState(0);
+  
+  // Available filter options
+  const [availableStatuses, setAvailableStatuses] = useState([]);
+  const [availableClasses, setAvailableClasses] = useState([]);
+  const [availableLocations, setAvailableLocations] = useState([]);
+
+  // Chart refs
+  const barChartRef = useRef(null);
+  const lineChartRef = useRef(null);
+  const pieChartRef = useRef(null);
+  const doughnutChartRef = useRef(null);
+  const polarAreaChartRef = useRef(null);
+
+  // Color palettes for better design
+  const colorPalette = {
+    bar: {
+      backgroundColor: "rgba(54, 162, 235, 0.6)",
+      borderColor: "rgba(54, 162, 235, 1)",
+    },
+    line: {
+      borderColor: "rgba(75, 192, 192, 1)",
+      backgroundColor: "rgba(75, 192, 192, 0.2)",
+    },
+    pie: [
+      { backgroundColor: "rgba(255, 99, 132, 0.6)", borderColor: "rgba(255, 99, 132, 1)" },
+      { backgroundColor: "rgba(54, 162, 235, 0.6)", borderColor: "rgba(54, 162, 235, 1)" },
+      { backgroundColor: "rgba(255, 206, 86, 0.6)", borderColor: "rgba(255, 206, 86, 1)" },
+      { backgroundColor: "rgba(75, 192, 192, 0.6)", borderColor: "rgba(75, 192, 192, 1)" },
+      { backgroundColor: "rgba(153, 102, 255, 0.6)", borderColor: "rgba(153, 102, 255, 1)" },
+    ],
+    doughnut: [
+      { backgroundColor: "rgba(255, 99, 132, 0.6)", borderColor: "rgba(255, 99, 132, 1)" },
+      { backgroundColor: "rgba(54, 162, 235, 0.6)", borderColor: "rgba(54, 162, 235, 1)" },
+      { backgroundColor: "rgba(255, 206, 86, 0.6)", borderColor: "rgba(255, 206, 86, 1)" },
+    ],
+    polarArea: [
+      { backgroundColor: "rgba(255, 99, 132, 0.6)", borderColor: "rgba(255, 99, 132, 1)" },
+      { backgroundColor: "rgba(54, 162, 235, 0.6)", borderColor: "rgba(54, 162, 235, 1)" },
+      { backgroundColor: "rgba(255, 206, 86, 0.6)", borderColor: "rgba(255, 206, 86, 1)" },
+      { backgroundColor: "rgba(75, 192, 192, 0.6)", borderColor: "rgba(75, 192, 192, 1)" },
+      { backgroundColor: "rgba(153, 102, 255, 0.6)", borderColor: "rgba(153, 102, 255, 1)" },
+    ],
+  };
+
+  useEffect(() => {
+    const fetchReports = async () => {
+      setIsLoading(true);
+      try {
+        const response = await axios.get("http://localhost:4000/api/reports/reports");
+        const data = response.data;
+        setReports(data);
+        setFilteredReports(data);
+        
+        // Extract unique values for filters
+        setAvailableStatuses([...new Set(data.map(report => report.status))]);
+        setAvailableClasses([...new Set(data.map(report => report.detectedClass))]);
+        setAvailableLocations([...new Set(data.map(report => report.location))]);
+        
+        setIsLoading(false);
+      } catch (error) {
+        console.error("Error fetching reports:", error);
+        setError("Failed to fetch reports. Please try again later.");
+        setIsLoading(false);
+      }
+    };
+
+    fetchReports();
+  }, []);
+
+  // Apply filters whenever filter state changes
+  useEffect(() => {
+    applyFilters();
+  }, [dateRange, selectedStatus, selectedClass, selectedLocation, minConfidence, reports]);
+
+  const applyFilters = () => {
+    let filtered = [...reports];
+
+    // Filter by date range
+    if (dateRange.start && dateRange.end) {
+      const startDate = new Date(dateRange.start);
+      const endDate = new Date(dateRange.end);
+      filtered = filtered.filter(report => {
+        const reportDate = new Date(report.reportedAt);
+        return reportDate >= startDate && reportDate <= endDate;
+      });
+    }
+
+    // Filter by status
+    if (selectedStatus) {
+      filtered = filtered.filter(report => report.status === selectedStatus);
+    }
+
+    // Filter by detected class
+    if (selectedClass) {
+      filtered = filtered.filter(report => report.detectedClass === selectedClass);
+    }
+
+    // Filter by location
+    if (selectedLocation) {
+      filtered = filtered.filter(report => report.location === selectedLocation);
+    }
+
+    // Filter by minimum confidence
+    if (minConfidence > 0) {
+      filtered = filtered.filter(report => report.confidence >= minConfidence);
+    }
+
+    setFilteredReports(filtered);
+  };
+
+  const resetFilters = () => {
+    setDateRange({ start: "", end: "" });
+    setSelectedStatus("");
+    setSelectedClass("");
+    setSelectedLocation("");
+    setMinConfidence(0);
+  };
+
+  // Chart 1: Bar Chart - Number of Reports per Detected Class
+  const getBarChartData = () => {
+    const detectedClassCounts = filteredReports.reduce((acc, report) => {
+      acc[report.detectedClass] = (acc[report.detectedClass] || 0) + 1;
+      return acc;
+    }, {});
+
+    return {
+      labels: Object.keys(detectedClassCounts),
+      datasets: [
+        {
+          label: "Number of Reports",
+          data: Object.values(detectedClassCounts),
+          backgroundColor: colorPalette.bar.backgroundColor,
+          borderColor: colorPalette.bar.borderColor,
+          borderWidth: 1,
+        },
+      ],
+    };
+  };
+
+  const getBarChartExplanation = () => {
+    if (!filteredReports.length) return "No data available for this chart.";
+    
+    const detectedClassCounts = filteredReports.reduce((acc, report) => {
+      acc[report.detectedClass] = (acc[report.detectedClass] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const mostFrequentClass = Object.keys(detectedClassCounts).reduce((a, b) =>
+      detectedClassCounts[a] > detectedClassCounts[b] ? a : b
+    );
+    
+    return `This chart shows the distribution of reports based on the detected class. 
+      The most frequently reported class is "${mostFrequentClass}" with ${detectedClassCounts[mostFrequentClass]} reports. 
+      This indicates that this class requires immediate attention.`;
+  };
+
+  // Chart 2: Line Chart - Reports Over Time
+  const getLineChartData = () => {
+    const reportsOverTime = filteredReports.reduce((acc, report) => {
+      const date = new Date(report.reportedAt).toLocaleDateString();
+      acc[date] = (acc[date] || 0) + 1;
+      return acc;
+    }, {});
+
+    // Sort dates chronologically
+    const sortedDates = Object.keys(reportsOverTime).sort((a, b) => new Date(a) - new Date(b));
+    
+    return {
+      labels: sortedDates,
+      datasets: [
+        {
+          label: "Reports Over Time",
+          data: sortedDates.map(date => reportsOverTime[date]),
+          borderColor: colorPalette.line.borderColor,
+          backgroundColor: colorPalette.line.backgroundColor,
+          tension: 0.4,
+          fill: true,
+        },
+      ],
+    };
+  };
+
+  const getLineChartExplanation = () => {
+    if (!filteredReports.length) return "No data available for this chart.";
+    
+    const reportsOverTime = filteredReports.reduce((acc, report) => {
+      const date = new Date(report.reportedAt).toLocaleDateString();
+      acc[date] = (acc[date] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const peakDate = Object.keys(reportsOverTime).reduce((a, b) =>
+      reportsOverTime[a] > reportsOverTime[b] ? a : b
+    );
+    
+    return `This chart displays the trend of reports over time. 
+      The highest number of reports was recorded on "${peakDate}" with ${reportsOverTime[peakDate]} reports. 
+      This suggests a potential spike in activity or issues on that day.`;
+  };
+
+  // Chart 3: Pie Chart - Status Distribution
+  const getPieChartData = () => {
+    const statusCounts = filteredReports.reduce((acc, report) => {
+      acc[report.status] = (acc[report.status] || 0) + 1;
+      return acc;
+    }, {});
+
+    return {
+      labels: Object.keys(statusCounts),
+      datasets: [
+        {
+          label: "Status Distribution",
+          data: Object.values(statusCounts),
+          backgroundColor: colorPalette.pie.map(color => color.backgroundColor),
+          borderColor: colorPalette.pie.map(color => color.borderColor),
+          borderWidth: 1,
+        },
+      ],
+    };
+  };
+
+  const getPieChartExplanation = () => {
+    if (!filteredReports.length) return "No data available for this chart.";
+    
+    const statusCounts = filteredReports.reduce((acc, report) => {
+      acc[report.status] = (acc[report.status] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const dominantStatus = Object.keys(statusCounts).reduce((a, b) =>
+      statusCounts[a] > statusCounts[b] ? a : b
+    );
+    
+    const percentage = ((statusCounts[dominantStatus] / filteredReports.length) * 100).toFixed(1);
+    
+    return `This chart shows the proportion of reports in different statuses. 
+      The majority of reports (${percentage}%) are in the "${dominantStatus}" status, 
+      accounting for ${statusCounts[dominantStatus]} out of ${filteredReports.length} reports.`;
+  };
+
+  // Chart 4: Doughnut Chart - Confidence Level Distribution
+  const getDoughnutChartData = () => {
+    const confidenceLevels = filteredReports.map((report) => report.confidence);
+    
+    const lowCount = confidenceLevels.filter((confidence) => confidence < 50).length;
+    const mediumCount = confidenceLevels.filter((confidence) => confidence >= 50 && confidence <= 80).length;
+    const highCount = confidenceLevels.filter((confidence) => confidence > 80).length;
+
+    return {
+      labels: ["Low Confidence (<50%)", "Medium Confidence (50-80%)", "High Confidence (>80%)"],
+      datasets: [
+        {
+          label: "Confidence Level Distribution",
+          data: [lowCount, mediumCount, highCount],
+          backgroundColor: colorPalette.doughnut.map(color => color.backgroundColor),
+          borderColor: colorPalette.doughnut.map(color => color.borderColor),
+          borderWidth: 1,
+        },
+      ],
+    };
+  };
+
+  const getDoughnutChartExplanation = () => {
+    if (!filteredReports.length) return "No data available for this chart.";
+    
+    const confidenceLevels = filteredReports.map((report) => report.confidence);
+    
+    const lowCount = confidenceLevels.filter((confidence) => confidence < 50).length;
+    const mediumCount = confidenceLevels.filter((confidence) => confidence >= 50 && confidence <= 80).length;
+    const highCount = confidenceLevels.filter((confidence) => confidence > 80).length;
+    
+    const counts = [lowCount, mediumCount, highCount];
+    const categories = ["Low Confidence (<50%)", "Medium Confidence (50-80%)", "High Confidence (>80%)"];
+    
+    const maxCategory = categories[counts.indexOf(Math.max(...counts))];
+    const maxCount = Math.max(...counts);
+    const percentage = ((maxCount / filteredReports.length) * 100).toFixed(1);
+    
+    return `This chart categorizes reports based on confidence levels. 
+      ${maxCount} reports (${percentage}%) fall under the "${maxCategory}" category, 
+      indicating the overall reliability of the detection system.`;
+  };
+
+  // Chart 5: Polar Area Chart - Reports by Location
+  const getPolarAreaChartData = () => {
+    const locationCounts = filteredReports.reduce((acc, report) => {
+      acc[report.location] = (acc[report.location] || 0) + 1;
+      return acc;
+    }, {});
+
+    return {
+      labels: Object.keys(locationCounts),
+      datasets: [
+        {
+          label: "Reports by Location",
+          data: Object.values(locationCounts),
+          backgroundColor: colorPalette.polarArea.map(color => color.backgroundColor),
+          borderColor: colorPalette.polarArea.map(color => color.borderColor),
+          borderWidth: 1,
+        },
+      ],
+    };
+  };
+
+  const getPolarAreaChartExplanation = () => {
+    if (!filteredReports.length) return "No data available for this chart.";
+    
+    const locationCounts = filteredReports.reduce((acc, report) => {
+      acc[report.location] = (acc[report.location] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const topLocation = Object.keys(locationCounts).reduce((a, b) =>
+      locationCounts[a] > locationCounts[b] ? a : b
+    );
+    
+    const percentage = ((locationCounts[topLocation] / filteredReports.length) * 100).toFixed(1);
+    
+    return `This chart visualizes the number of reports by location. 
+      The location with the highest number of reports is "${topLocation}" with ${locationCounts[topLocation]} reports (${percentage}%). 
+      This suggests that this area requires immediate attention.`;
+  };
+
+  // Common chart options for better appearance
+  const commonOptions = {
+    responsive: true,
+    maintainAspectRatio: true,
+    plugins: {
+      legend: {
+        position: 'top',
+        labels: {
+          font: {
+            size: 12,
+            family: "'Poppins', sans-serif"
+          }
+        }
+      },
+      tooltip: {
+        backgroundColor: 'rgba(0, 0, 0, 0.7)',
+        titleFont: {
+          size: 14,
+          family: "'Poppins', sans-serif"
+        },
+        bodyFont: {
+          size: 12,
+          family: "'Poppins', sans-serif"
+        },
+        padding: 10,
+        cornerRadius: 4,
+        displayColors: true
+      }
+    }
+  };
+
+  // Improved PDF styling and layout functions
+const downloadChartAsPDF = async (chartRef, fileName, explanation) => {
+  const canvas = chartRef.current.canvas;
+  const imgData = await html2canvas(canvas).then((canvas) => canvas.toDataURL("image/png"));
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4"
+  });
+  
+  // Define consistent styling
+  const colors = {
+    primary: [52, 152, 219],  // #3498db
+    secondary: [44, 62, 80],  // #2c3e50
+    accent: [46, 204, 113],   // #2ecc71
+    warning: [231, 76, 60],   // #e74c3c
+    light: [236, 240, 241],   // #ecf0f1
+    dark: [52, 73, 94]        // #34495e
+  };
+  
+  // Add background pattern
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Add header with logo placeholder
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 30, 'F');
+  
+  // Add white text to dark header
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(16);
+  pdf.text("TECHNOLOGICAL UNIVERSITY OF THE PHILIPPINES", 105, 12, { align: "center" });
+  pdf.setFontSize(12);
+  pdf.text("WASTE MANAGEMENT SYSTEM", 105, 18, { align: "center" });
+  pdf.setFontSize(10);
+  pdf.text("Km. 14 East Service Road, Western Bicutan, Taguig City", 105, 24, { align: "center" });
+  
+  // Add subtitle bar
+  pdf.setFillColor(...colors.secondary);
+  pdf.rect(0, 30, 210, 10, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(10);
+  pdf.text("ANALYTICAL REPORT", 105, 36, { align: "center" });
+  
+  // Add chart title section
+  pdf.setFillColor(255, 255, 255);
+  pdf.rect(15, 45, 180, 10, 'F');
+  pdf.setTextColor(...colors.primary);
+  pdf.setFontSize(12);
+  pdf.text(fileName.replace(/_/g, " "), 105, 51, { align: "center" });
+  
+  // Add timestamp and report ID
+  const timestamp = new Date().toLocaleString();
+  const reportId = "WMS-" + Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+  pdf.setTextColor(...colors.dark);
+  pdf.setFontSize(8);
+  pdf.text(`Generated: ${timestamp}`, 20, 60);
+  pdf.text(`Report ID: ${reportId}`, 190, 60, { align: "right" });
+  
+  // Add filter information in a box
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(15, 65, 180, 15, 2, 2, 'F');
+  pdf.setLineWidth(0.1);
+  pdf.setDrawColor(...colors.primary);
+  pdf.roundedRect(15, 65, 180, 15, 2, 2, 'S');
+  
+  pdf.setFontSize(9);
+  pdf.setTextColor(...colors.secondary);
+  
+  let filterText = "Filters applied: ";
+  if (dateRange.start && dateRange.end) filterText += `Date range: ${dateRange.start} to ${dateRange.end}, `;
+  if (selectedStatus) filterText += `Status: ${selectedStatus}, `;
+  if (selectedClass) filterText += `Class: ${selectedClass}, `;
+  if (selectedLocation) filterText += `Location: ${selectedLocation}, `;
+  if (minConfidence > 0) filterText += `Min Confidence: ${minConfidence}%, `;
+  
+  // Remove trailing comma and space
+  filterText = filterText === "Filters applied: " 
+    ? "No filters applied" 
+    : filterText.slice(0, -2);
+  
+  // Wrap long filter text
+  const splitText = pdf.splitTextToSize(filterText, 170);
+  pdf.text(splitText, 20, 71);
+  
+  // Add chart image with border and shadow effect
+  // Shadow effect (simulated by multiple rectangles with decreasing opacity)
+  for (let i = 0; i < 3; i++) {
+    pdf.setFillColor(0, 0, 0, 0.05 - (i * 0.015));
+    pdf.roundedRect(17 - i, 87 - i, 176 + (i*2), 100 + (i*2), 4, 4, 'F');
+  }
+  
+  // White background for chart
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(15, 85, 180, 100, 4, 4, 'F');
+  
+  // Add chart image
+  pdf.addImage(imgData, "PNG", 25, 90, 160, 90);
+  
+  // Add explanation in a nice formatted box
+  pdf.setFillColor(...colors.light);
+  pdf.roundedRect(15, 195, 180, 30, 4, 4, 'F');
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.1);
+  pdf.roundedRect(15, 195, 180, 30, 4, 4, 'S');
+  
+  pdf.setFont("helvetica", "italic");
+  pdf.setFontSize(9);
+  pdf.setTextColor(...colors.dark);
+  
+  // Add analysis title
+  pdf.setFont("helvetica", "bold");
+  pdf.text("ANALYSIS:", 20, 202);
+  pdf.setFont("helvetica", "normal");
+  
+  // Wrap explanation text
+  const wrappedText = pdf.splitTextToSize(explanation, 170);
+  pdf.text(wrappedText, 20, 208);
+  
+  // Add footer with pagination and confidentiality notice
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(...colors.warning);
+  pdf.text("CONFIDENTIAL", 20, 280);
+  
+  pdf.setTextColor(...colors.dark);
+  pdf.text(`Total Reports: ${filteredReports.length}`, 105, 280, { align: "center" });
+  
+  pdf.setFont("helvetica", "normal");
+  pdf.text("Page 1 of 1", 190, 280, { align: "right" });
+  
+  // Add bottom border
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.line(15, 283, 195, 283);
+  
+  // Add QR code placeholder (a simple square for now)
+  pdf.setFillColor(...colors.secondary);
+  pdf.rect(170, 240, 20, 20, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(6);
+  pdf.text("SCAN FOR\nDASHBOARD", 180, 250, { align: "center" });
+  
+  pdf.save(`${fileName}.pdf`);
+};
+
+// Enhanced comprehensive PDF report generation
+const generateOverallPDF = async () => {
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4"
+  });
+  
+  // Define consistent styling
+  const colors = {
+    primary: [52, 152, 219],  // #3498db
+    secondary: [44, 62, 80],  // #2c3e50
+    accent: [46, 204, 113],   // #2ecc71
+    warning: [231, 76, 60],   // #e74c3c
+    light: [236, 240, 241],   // #ecf0f1
+    dark: [52, 73, 94]        // #34495e
+  };
+  
+  // Create cover page
+  // Background color
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Header banner
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 40, 'F');
+  
+  // Title text
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(24);
+  pdf.text("WASTE MANAGEMENT", 105, 22, { align: "center" });
+  pdf.text("SYSTEM REPORT", 105, 34, { align: "center" });
+  
+  // Add date panel
+  pdf.setFillColor(...colors.secondary);
+  pdf.rect(0, 50, 210, 20, 'F');
+  
+  const today = new Date();
+  const formattedDate = today.toLocaleDateString('en-US', { 
+    year: 'numeric', 
+    month: 'long', 
+    day: 'numeric' 
+  });
+  
+  pdf.setFontSize(14);
+  pdf.text(formattedDate, 105, 62, { align: "center" });
+  
+  // Add document image placeholder (decorative element)
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(55, 90, 100, 100, 5, 5, 'F');
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.roundedRect(55, 90, 100, 100, 5, 5, 'S');
+  
+  // Add an icon placeholder
+  pdf.setFillColor(...colors.accent);
+  pdf.circle(105, 140, 30, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(40);
+  pdf.text("WMS", 105, 152, { align: "center" });
+  
+  // Add university information
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(16);
+  pdf.text("TECHNOLOGICAL UNIVERSITY OF THE PHILIPPINES", 105, 210, { align: "center" });
+  pdf.setFontSize(12);
+  pdf.text("BACHELOR OF SCIENCE IN INFORMATION TECHNOLOGY", 105, 220, { align: "center" });
+  pdf.setFontSize(10);
+  pdf.text("Km. 14 East Service Road, Western Bicutan, Taguig City 1630", 105, 230, { align: "center" });
+  pdf.text("Metro Manila, Philippines", 105, 238, { align: "center" });
+  
+  // Add confidential mark
+  pdf.setTextColor(...colors.warning);
+  pdf.setFontSize(12);
+  pdf.text("CONFIDENTIAL", 105, 260, { align: "center" });
+  
+  // Add report ID
+  const reportId = "WMS-" + Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+  pdf.setTextColor(...colors.dark);
+  pdf.setFontSize(10);
+  pdf.text(`Report ID: ${reportId}`, 105, 270, { align: "center" });
+  
+  // Add filter summary
+  let filterText = "Filters: ";
+  if (dateRange.start && dateRange.end) filterText += `Date range: ${dateRange.start} to ${dateRange.end}, `;
+  if (selectedStatus) filterText += `Status: ${selectedStatus}, `;
+  if (selectedClass) filterText += `Class: ${selectedClass}, `;
+  if (selectedLocation) filterText += `Location: ${selectedLocation}, `;
+  if (minConfidence > 0) filterText += `Min Confidence: ${minConfidence}%, `;
+  
+  // Remove trailing comma and space
+  filterText = filterText === "Filters: " 
+    ? "No filters applied" 
+    : filterText.slice(0, -2);
+  
+  pdf.setFontSize(8);
+  const splitFilterText = pdf.splitTextToSize(filterText, 170);
+  pdf.text(splitFilterText, 105, 280, { align: "center" });
+  
+  // Prepare charts array
+  const charts = [
+    {
+      ref: barChartRef,
+      title: "Number of Reports per Detected Class",
+      explanation: getBarChartExplanation(),
+    },
+    {
+      ref: lineChartRef,
+      title: "Reports Over Time",
+      explanation: getLineChartExplanation(),
+    },
+    {
+      ref: pieChartRef,
+      title: "Status Distribution",
+      explanation: getPieChartExplanation(),
+    },
+    {
+      ref: doughnutChartRef,
+      title: "Confidence Level Distribution",
+      explanation: getDoughnutChartExplanation(),
+    },
+    {
+      ref: polarAreaChartRef,
+      title: "Reports by Location",
+      explanation: getPolarAreaChartExplanation(),
+    },
+  ];
+  
+  // Add table of contents
+  pdf.addPage();
+  
+  // Background color
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Add header
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 30, 'F');
+  
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(16);
+  pdf.text("TABLE OF CONTENTS", 105, 18, { align: "center" });
+  
+  // Add content list
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(14);
+  pdf.text("Report Contents", 20, 40);
+  
+  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(...colors.primary);
+  pdf.line(20, 43, 190, 43);
+  
+  pdf.setFontSize(12);
+  pdf.setFont("helvetica", "normal");
+  
+  let yPosition = 55;
+  for (let i = 0; i < charts.length; i++) {
+    pdf.text(`${i + 1}. ${charts[i].title}`, 25, yPosition);
+    pdf.text(`Page ${i + 3}`, 180, yPosition, { align: "right" });
+    yPosition += 12;
+  }
+  
+  pdf.text(`6. Summary and Recommendations`, 25, yPosition);
+  pdf.text(`Page ${charts.length + 3}`, 180, yPosition, { align: "right" });
+  
+  // Add footer
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.line(15, 270, 195, 270);
+  
+  pdf.setFontSize(8);
+  pdf.text(`Report ID: ${reportId}`, 20, 280);
+  pdf.text(`Generated: ${formattedDate}`, 105, 280, { align: "center" });
+  pdf.text(`Page 2 of ${charts.length + 3}`, 190, 280, { align: "right" });
+  
+  // Add each chart to a new page
+  for (let i = 0; i < charts.length; i++) {
+    pdf.addPage();
+    
+    // Background color
+    pdf.setFillColor(245, 247, 250);
+    pdf.rect(0, 0, 210, 297, 'F');
+    
+    // Add header with number
+    pdf.setFillColor(...colors.primary);
+    pdf.rect(0, 0, 210, 30, 'F');
+    
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(16);
+    pdf.text(`${i + 1}. ${charts[i].title}`, 105, 18, { align: "center" });
+    
+    // Create chart image
+    const canvas = charts[i].ref.current.canvas;
+    const imgData = await html2canvas(canvas).then((canvas) => canvas.toDataURL("image/png"));
+    
+    // Add chart image with shadow effect
+    for (let j = 0; j < 3; j++) {
+      pdf.setFillColor(0, 0, 0, 0.05 - (j * 0.015));
+      pdf.roundedRect(17 - j, 47 - j, 176 + (j*2), 110 + (j*2), 4, 4, 'F');
+    }
+    
+    // White background for chart
+    pdf.setFillColor(255, 255, 255);
+    pdf.roundedRect(15, 45, 180, 110, 4, 4, 'F');
+    
+    // Add chart image
+    pdf.addImage(imgData, "PNG", 25, 50, 160, 100);
+    
+    // Add data summary box
+    pdf.setFillColor(...colors.light);
+    pdf.roundedRect(15, 165, 180, 45, 4, 4, 'F');
+    pdf.setDrawColor(...colors.primary);
+    pdf.setLineWidth(0.2);
+    pdf.roundedRect(15, 165, 180, 45, 4, 4, 'S');
+    
+    // Add analysis title
+    pdf.setTextColor(...colors.primary);
+    pdf.setFontSize(12);
+    pdf.setFont("helvetica", "bold");
+    pdf.text("ANALYSIS AND INSIGHTS", 20, 175);
+    
+    // Add analysis content
+    pdf.setTextColor(...colors.dark);
+    pdf.setFontSize(10);
+    pdf.setFont("helvetica", "normal");
+    const wrappedExplanation = pdf.splitTextToSize(charts[i].explanation, 170);
+    pdf.text(wrappedExplanation, 20, 185);
+    
+    // Add key metrics box if there are any
+    if (i === 0) { // For example, adding specific metrics to the first chart
+      pdf.setFillColor(255, 255, 255);
+      pdf.roundedRect(15, 220, 180, 30, 4, 4, 'F');
+      
+      pdf.setTextColor(...colors.primary);
+      pdf.setFontSize(11);
+      pdf.setFont("helvetica", "bold");
+      pdf.text("KEY METRICS", 20, 230);
+      
+      pdf.setTextColor(...colors.dark);
+      pdf.setFontSize(9);
+      pdf.setFont("helvetica", "normal");
+      pdf.text(`• Total Reports: ${filteredReports.length}`, 25, 240);
+      
+      // Example: dynamic data point based on the chart
+      const detectedClassCounts = filteredReports.reduce((acc, report) => {
+        acc[report.detectedClass] = (acc[report.detectedClass] || 0) + 1;
+        return acc;
+      }, {});
+      
+      const mostFrequentClass = Object.keys(detectedClassCounts).reduce((a, b) =>
+        detectedClassCounts[a] > detectedClassCounts[b] ? a : b, ""
+      );
+      
+      pdf.text(`• Most Common Class: ${mostFrequentClass} (${detectedClassCounts[mostFrequentClass] || 0} reports)`, 100, 240);
+    }
+    
+    // Add footer
+    pdf.setDrawColor(...colors.primary);
+    pdf.setLineWidth(0.5);
+    pdf.line(15, 270, 195, 270);
+    
+    pdf.setFontSize(8);
+    pdf.text(`Report ID: ${reportId}`, 20, 280);
+    pdf.text(`Generated: ${formattedDate}`, 105, 280, { align: "center" });
+    pdf.text(`Page ${i + 3} of ${charts.length + 3}`, 190, 280, { align: "right" });
+  }
+  
+  // Add a summary and recommendations page
+  pdf.addPage();
+  
+  // Background color
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Add header with number
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 30, 'F');
+  
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(16);
+  pdf.text("6. Summary and Recommendations", 105, 18, { align: "center" });
+  
+  // Add summary content
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(14);
+  pdf.text("Executive Summary", 20, 45);
+  
+  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(...colors.primary);
+  pdf.line(20, 48, 190, 48);
+  
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(...colors.dark);
+  
+  // Create a summary based on the data
+  let summaryText = "This comprehensive report provides an analysis of waste management data ";
+  summaryText += "collected from various locations. ";
+  summaryText += `A total of ${filteredReports.length} reports were analyzed across ${availableLocations.length} different locations. `;
+  
+  if (filteredReports.length > 0) {
+    // Get most common class
+    const detectedClassCounts = filteredReports.reduce((acc, report) => {
+      acc[report.detectedClass] = (acc[report.detectedClass] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const mostFrequentClass = Object.keys(detectedClassCounts).reduce((a, b) =>
+      detectedClassCounts[a] > detectedClassCounts[b] ? a : b, ""
+    );
+    
+    // Get most common location
+    const locationCounts = filteredReports.reduce((acc, report) => {
+      acc[report.location] = (acc[report.location] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const mostFrequentLocation = Object.keys(locationCounts).reduce((a, b) =>
+      locationCounts[a] > locationCounts[b] ? a : b, ""
+    );
+    
+    summaryText += `The most commonly reported waste class was "${mostFrequentClass}" `;
+    summaryText += `and the location with the highest number of reports was "${mostFrequentLocation}". `;
+    
+    // Add confidence information
+    const avgConfidence = filteredReports.reduce((sum, report) => sum + report.confidence, 0) / filteredReports.length;
+    summaryText += `The average confidence score of the detection system was ${avgConfidence.toFixed(1)}%. `;
+  }
+  
+  summaryText += "The data presented in this report serves as a foundation for developing targeted ";
+  summaryText += "waste management strategies and resource allocation.";
+  
+  const wrappedSummary = pdf.splitTextToSize(summaryText, 170);
+  pdf.text(wrappedSummary, 20, 60);
+  
+  // Add recommendations section
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(14);
+  pdf.setFont("helvetica", "bold");
+  pdf.text("Key Recommendations", 20, 100);
+  
+  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(...colors.primary);
+  pdf.line(20, 103, 190, 103);
+  
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(...colors.dark);
+  
+  const recommendations = [
+    "Increase monitoring frequency in high-activity locations to ensure timely waste collection.",
+    "Implement additional waste classification training to improve detection accuracy.",
+    "Deploy more collection resources to areas with highest waste concentration.",
+    "Establish a regular reporting cycle to track improvements over time.",
+    "Review and calibrate detection systems to improve confidence scores for all waste classes."
+  ];
+  
+  let recY = 115;
+  for (let i = 0; i < recommendations.length; i++) {
+    pdf.setFillColor(...colors.accent);
+    pdf.circle(25, recY, 1.5, 'F');
+    
+    const wrappedRec = pdf.splitTextToSize(recommendations[i], 160);
+    pdf.text(wrappedRec, 30, recY);
+    recY += (wrappedRec.length * 6) + 5;
+  }
+  
+  // Add a next steps box
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(15, 180, 180, 60, 4, 4, 'F');
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.2);
+  pdf.roundedRect(15, 180, 180, 60, 4, 4, 'S');
+  
+  pdf.setTextColor(...colors.primary);
+  pdf.setFontSize(12);
+  pdf.setFont("helvetica", "bold");
+  pdf.text("NEXT STEPS", 20, 190);
+  
+  pdf.setTextColor(...colors.dark);
+  pdf.setFontSize(9);
+  pdf.setFont("helvetica", "normal");
+  
+  const nextSteps = [
+    "Schedule a review meeting with stakeholders to discuss findings.",
+    "Develop an action plan addressing the identified issues within 2 weeks.",
+    "Allocate resources based on report insights for the next quarter.",
+    "Set up regular monitoring procedures to track improvement metrics.",
+    "Plan for a follow-up analysis in 3 months to measure progress."
+  ];
+  
+  let nextY = 200;
+  for (let i = 0; i < nextSteps.length; i++) {
+    pdf.setFillColor(...colors.secondary);
+    pdf.rect(20, nextY - 3, 4, 4, 'F');
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(7);
+    pdf.setFont("helvetica", "bold");
+    pdf.text((i + 1).toString(), 22, nextY);
+    
+    pdf.setTextColor(...colors.dark);
+    pdf.setFontSize(9);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(nextSteps[i], 30, nextY);
+    nextY += 8;
+  }
+  
+  // Add footer
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.line(15, 270, 195, 270);
+  
+  pdf.setFontSize(8);
+  pdf.text(`Report ID: ${reportId}`, 20, 280);
+  pdf.text(`Generated: ${formattedDate}`, 105, 280, { align: "center" });
+  pdf.text(`Page ${charts.length + 3} of ${charts.length + 3}`, 190, 280, { align: "right" });
+  
+  pdf.save("Waste_Management_System_Report.pdf");
+};
+
+  const styles = {
+    container: {
+      maxWidth: "1200px",
+      margin: "0 auto",
+      padding: "20px",
+      fontFamily: "'Poppins', sans-serif",
+    },
+    header: {
+      display: "flex",
+      justifyContent: "space-between",
+      alignItems: "center",
+      marginBottom: "20px",
+      borderBottom: "2px solid #3498db",
+      paddingBottom: "15px",
+    },
+    title: {
+      color: "#2c3e50",
+      margin: "0",
+    },
+    filterContainer: {
+      backgroundColor: "#f8f9fa",
+      padding: "20px",
+      borderRadius: "8px",
+      marginBottom: "30px",
+      boxShadow: "0 2px 5px rgba(0,0,0,0.1)",
+    },
+    filterRow: {
+      display: "flex",
+      flexWrap: "wrap",
+      gap: "15px",
+      marginBottom: "15px",
+    },
+    filterGroup: {
+      flex: "1",
+      minWidth: "200px",
+    },
+    filterLabel: {
+      display: "block",
+      marginBottom: "5px",
+      fontWeight: "600",
+      color: "#2c3e50",
+    },
+    filterSelect: {
+      width: "100%",
+      padding: "8px 12px",
+      borderRadius: "4px",
+      border: "1px solid #ddd",
+      backgroundColor: "white",
+    },
+    filterInput: {
+      width: "100%",
+      padding: "8px 12px",
+      borderRadius: "4px",
+      border: "1px solid #ddd",
+    },
+    filterButtonContainer: {
+      display: "flex",
+      justifyContent: "flex-end",
+      gap: "10px",
+      marginTop: "15px",
+    },
+    resetButton: {
+      padding: "8px 16px",
+      backgroundColor: "#e74c3c",
+      color: "white",
+      border: "none",
+      borderRadius: "4px",
+      cursor: "pointer",
+      fontWeight: "600",
+    },
+    applyButton: {
+      padding: "8px 16px",
+      backgroundColor: "#2ecc71",
+      color: "white",
+      border: "none",
+      borderRadius: "4px",
+      cursor: "pointer",
+      fontWeight: "600",
+    },
+    chartContainer: {
+      backgroundColor: "white",
+      borderRadius: "8px",
+      padding: "20px",
+      marginBottom: "30px",
+      boxShadow: "0 2px 15px rgba(0,0,0,0.05)",
+      transition: "transform 0.3s",
+      cursor: "pointer",
+    },
+    chartTitle: {
+      color: "#34495e",
+      marginBottom: "15px",
+      paddingBottom: "10px",
+      borderBottom: "1px solid #eee",
+    },
+    analysis: {
+      backgroundColor: "#f9f9f9",
+      padding: "15px",
+      borderRadius: "5px",
+      fontSize: "14px",
+      color: "#555",
+      marginTop: "15px",
+    },
+    buttonContainer: {
+      display: "flex",
+      justifyContent: "space-between",
+      marginTop: "15px",
+    },
+    downloadButton: {
+      padding: "8px 16px",
+      backgroundColor: "#3498db",
+      color: "white",
+      border: "none",
+      borderRadius: "4px",
+      cursor: "pointer",
+      display: "flex",
+      alignItems: "center",
+      gap: "5px",
+    },
+    downloadAllButton: {
+      padding: "10px 20px",
+      backgroundColor: "#9b59b6",
+      color: "white",
+      border: "none",
+      borderRadius: "4px",
+      cursor: "pointer",
+      fontWeight: "600",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      margin: "0 auto",
+      marginBottom: "30px",
+      boxShadow: "0 2px 10px rgba(0,0,0,0.1)",
+    },
+    loader: {
+      display: "flex",
+      justifyContent: "center",
+      alignItems: "center",
+      minHeight: "200px",
+    },
+    error: {
+      color: "#e74c3c",
+      padding: "20px",
+      borderRadius: "8px",
+      backgroundColor: "#f8d7da",
+      marginBottom: "20px",
+    },
+    footer: {
+      textAlign: "center",
+      marginTop: "30px",
+      borderTop: "1px solid #eee",
+      paddingTop: "20px",
+      color: "#7f8c8d",
+    },
+    infoBox: {
+      display: "flex",
+      gap: "20px",
+      marginBottom: "30px",
+      flexWrap: "wrap",
+    },
+    infoCard: {
+      flex: "1",
+      backgroundColor: "white",
+      padding: "15px",
+      borderRadius: "8px",
+      boxShadow: "0 2px 10px rgba(0,0,0,0.05)",
+      minWidth: "150px",
+      textAlign: "center",
+    },
+    infoValue: {
+      fontSize: "24px",
+      fontWeight: "bold",
+      color: "#3498db",
+      marginBottom: "5px",
+    },
+    infoLabel: {
+      color: "#7f8c8d",
+      fontSize: "14px",
+    }
+  };
+
+  // Info cards for dashboard metrics
+  const renderInfoCards = () => {
+    return (
+      <div style={styles.infoBox}>
+        <div style={styles.infoCard}>
+          <div style={styles.infoValue}>{filteredReports.length}</div>
+          <div style={styles.infoLabel}>Total Reports</div>
+        </div>
+        
+        <div style={styles.infoCard}>
+          <div style={styles.infoValue}>
+            {availableClasses.length}
+          </div>
+          <div style={styles.infoLabel}>Waste Classes</div>
+        </div>
+        
+        <div style={styles.infoCard}>
+          <div style={styles.infoValue}>
+            {availableLocations.length}
+          </div>
+          <div style={styles.infoLabel}>Locations</div>
+        </div>
+        
+        <div style={styles.infoCard}>
+          <div style={styles.infoValue}>
+            {filteredReports.length > 0 
+              ? Math.round(filteredReports.reduce((sum, report) => sum + report.confidence, 0) / filteredReports.length) 
+              : 0}%
+          </div>
+          <div style={styles.infoLabel}>Avg. Confidence</div>
+        </div>
+      </div>
+    );
+  };
+
+  if (isLoading) {
+    return (
+      <div style={styles.container}>
+        <div style={styles.loader}>
+          <p>Loading reports data...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div style={styles.container}>
+        <div style={styles.error}>
+          <h2>Error</h2>
+          <p>{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={styles.container}>
+      <div style={styles.header}>
+        <h1 style={styles.title}>Waste Management System Reports Dashboard</h1>
+      </div>
+
+      {/* Filters section */}
+      <div style={styles.filterContainer}>
+        <h2>Filter Reports</h2>
+        <div style={styles.filterRow}>
+          <div style={styles.filterGroup}>
+            <label style={styles.filterLabel}>Date Range</label>
+            <div style={{ display: "flex", gap: "10px" }}>
+              <input
+                type="date"
+                style={styles.filterInput}
+                value={dateRange.start}
+                onChange={(e) => setDateRange({ ...dateRange, start: e.target.value })}
+              />
+              <input
+                type="date"
+                style={styles.filterInput}
+                value={dateRange.end}
+                onChange={(e) => setDateRange({ ...dateRange, end: e.target.value })}
+              />
+            </div>
+          </div>
+          
+          <div style={styles.filterGroup}>
+          <label style={styles.filterLabel}>Status</label>
+            <select
+              style={styles.filterSelect}
+              value={selectedStatus}
+              onChange={(e) => setSelectedStatus(e.target.value)}
+            >
+              <option value="">All Statuses</option>
+              {availableStatuses.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
+          </div>
+          
+          <div style={styles.filterGroup}>
+            <label style={styles.filterLabel}>Detected Class</label>
+            <select
+              style={styles.filterSelect}
+              value={selectedClass}
+              onChange={(e) => setSelectedClass(e.target.value)}
+            >
+              <option value="">All Classes</option>
+              {availableClasses.map((className) => (
+                <option key={className} value={className}>
+                  {className}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+        
+        <div style={styles.filterRow}>
+          <div style={styles.filterGroup}>
+            <label style={styles.filterLabel}>Location</label>
+            <select
+              style={styles.filterSelect}
+              value={selectedLocation}
+              onChange={(e) => setSelectedLocation(e.target.value)}
+            >
+              <option value="">All Locations</option>
+              {availableLocations.map((location) => (
+                <option key={location} value={location}>
+                  {location}
+                </option>
+              ))}
+            </select>
+          </div>
+          
+          <div style={styles.filterGroup}>
+            <label style={styles.filterLabel}>Minimum Confidence (%)</label>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              value={minConfidence}
+              onChange={(e) => setMinConfidence(parseInt(e.target.value))}
+              style={styles.filterInput}
+            />
+            <span>{minConfidence}%</span>
+          </div>
+          
+          <div style={styles.filterButtonContainer}>
+            <button style={styles.resetButton} onClick={resetFilters}>
+              Reset Filters
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Dashboard summary cards */}
+      {renderInfoCards()}
+
+      {/* Charts section */}
+      <div style={styles.chartContainer}>
+        <h3 style={styles.chartTitle}>Bar Chart - Number of Reports per Detected Class</h3>
+        <div style={{ height: "300px" }}>
+          <Bar ref={barChartRef} data={getBarChartData()} options={commonOptions} />
+        </div>
+        <div style={styles.analysis}>
+          <p>{getBarChartExplanation()}</p>
+        </div>
+        <div style={styles.buttonContainer}>
+          <button
+            style={styles.downloadButton}
+            onClick={() => downloadChartAsPDF(barChartRef, "Bar_Chart_Report", getBarChartExplanation())}
+          >
+            Download as PDF
+          </button>
+        </div>
+      </div>
+
+      <div style={styles.chartContainer}>
+        <h3 style={styles.chartTitle}>Line Chart - Reports Over Time</h3>
+        <div style={{ height: "300px" }}>
+          <Line ref={lineChartRef} data={getLineChartData()} options={commonOptions} />
+        </div>
+        <div style={styles.analysis}>
+          <p>{getLineChartExplanation()}</p>
+        </div>
+        <div style={styles.buttonContainer}>
+          <button
+            style={styles.downloadButton}
+            onClick={() => downloadChartAsPDF(lineChartRef, "Line_Chart_Report", getLineChartExplanation())}
+          >
+            Download as PDF
+          </button>
+        </div>
+      </div>
+
+      <div style={styles.chartContainer}>
+        <h3 style={styles.chartTitle}>Pie Chart - Status Distribution</h3>
+        <div style={{ height: "300px" }}>
+          <Pie ref={pieChartRef} data={getPieChartData()} options={commonOptions} />
+        </div>
+        <div style={styles.analysis}>
+          <p>{getPieChartExplanation()}</p>
+        </div>
+        <div style={styles.buttonContainer}>
+          <button
+            style={styles.downloadButton}
+            onClick={() => downloadChartAsPDF(pieChartRef, "Pie_Chart_Report", getPieChartExplanation())}
+          >
+            Download as PDF
+          </button>
+        </div>
+      </div>
+
+      <div style={styles.chartContainer}>
+        <h3 style={styles.chartTitle}>Doughnut Chart - Confidence Level Distribution</h3>
+        <div style={{ height: "300px" }}>
+          <Doughnut ref={doughnutChartRef} data={getDoughnutChartData()} options={commonOptions} />
+        </div>
+        <div style={styles.analysis}>
+          <p>{getDoughnutChartExplanation()}</p>
+        </div>
+        <div style={styles.buttonContainer}>
+          <button
+            style={styles.downloadButton}
+            onClick={() => downloadChartAsPDF(doughnutChartRef, "Doughnut_Chart_Report", getDoughnutChartExplanation())}
+          >
+            Download as PDF
+          </button>
+        </div>
+      </div>
+
+      <div style={styles.chartContainer}>
+        <h3 style={styles.chartTitle}>Polar Area Chart - Reports by Location</h3>
+        <div style={{ height: "300px" }}>
+          <PolarArea ref={polarAreaChartRef} data={getPolarAreaChartData()} options={commonOptions} />
+        </div>
+        <div style={styles.analysis}>
+          <p>{getPolarAreaChartExplanation()}</p>
+        </div>
+        <div style={styles.buttonContainer}>
+          <button
+            style={styles.downloadButton}
+            onClick={() => downloadChartAsPDF(polarAreaChartRef, "PolarArea_Chart_Report", getPolarAreaChartExplanation())}
+          >
+            Download as PDF
+          </button>
+        </div>
+      </div>
+
+    
+      <button style={styles.downloadAllButton} onClick={generateOverallPDF}>
+        Generate Complete Report PDF
+      </button>
+
+      <div style={styles.footer}>
+        <p>Waste Management System Reports Dashboard - © {new Date().getFullYear()} TUP Taguig</p>
+      </div>
+    </div>
+  );
+};
+
+export default ReportsCharts;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// Improved PDF styling and layout functions
+const downloadChartAsPDF = async (chartRef, fileName, explanation) => {
+  const canvas = chartRef.current.canvas;
+  const imgData = await html2canvas(canvas).then((canvas) => canvas.toDataURL("image/png"));
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4"
+  });
+  
+  // Define consistent styling
+  const colors = {
+    primary: [52, 152, 219],  // #3498db
+    secondary: [44, 62, 80],  // #2c3e50
+    accent: [46, 204, 113],   // #2ecc71
+    warning: [231, 76, 60],   // #e74c3c
+    light: [236, 240, 241],   // #ecf0f1
+    dark: [52, 73, 94]        // #34495e
+  };
+  
+  // Add background pattern
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Add header with logo placeholder
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 30, 'F');
+  
+  // Add white text to dark header
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(16);
+  pdf.text("TECHNOLOGICAL UNIVERSITY OF THE PHILIPPINES", 105, 12, { align: "center" });
+  pdf.setFontSize(12);
+  pdf.text("WASTE MANAGEMENT SYSTEM", 105, 18, { align: "center" });
+  pdf.setFontSize(10);
+  pdf.text("Km. 14 East Service Road, Western Bicutan, Taguig City", 105, 24, { align: "center" });
+  
+  // Add subtitle bar
+  pdf.setFillColor(...colors.secondary);
+  pdf.rect(0, 30, 210, 10, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(10);
+  pdf.text("ANALYTICAL REPORT", 105, 36, { align: "center" });
+  
+  // Add chart title section
+  pdf.setFillColor(255, 255, 255);
+  pdf.rect(15, 45, 180, 10, 'F');
+  pdf.setTextColor(...colors.primary);
+  pdf.setFontSize(12);
+  pdf.text(fileName.replace(/_/g, " "), 105, 51, { align: "center" });
+  
+  // Add timestamp and report ID
+  const timestamp = new Date().toLocaleString();
+  const reportId = "WMS-" + Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+  pdf.setTextColor(...colors.dark);
+  pdf.setFontSize(8);
+  pdf.text(`Generated: ${timestamp}`, 20, 60);
+  pdf.text(`Report ID: ${reportId}`, 190, 60, { align: "right" });
+  
+  // Add filter information in a box
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(15, 65, 180, 15, 2, 2, 'F');
+  pdf.setLineWidth(0.1);
+  pdf.setDrawColor(...colors.primary);
+  pdf.roundedRect(15, 65, 180, 15, 2, 2, 'S');
+  
+  pdf.setFontSize(9);
+  pdf.setTextColor(...colors.secondary);
+  
+  let filterText = "Filters applied: ";
+  if (dateRange.start && dateRange.end) filterText += `Date range: ${dateRange.start} to ${dateRange.end}, `;
+  if (selectedStatus) filterText += `Status: ${selectedStatus}, `;
+  if (selectedClass) filterText += `Class: ${selectedClass}, `;
+  if (selectedLocation) filterText += `Location: ${selectedLocation}, `;
+  if (minConfidence > 0) filterText += `Min Confidence: ${minConfidence}%, `;
+  
+  // Remove trailing comma and space
+  filterText = filterText === "Filters applied: " 
+    ? "No filters applied" 
+    : filterText.slice(0, -2);
+  
+  // Wrap long filter text
+  const splitText = pdf.splitTextToSize(filterText, 170);
+  pdf.text(splitText, 20, 71);
+  
+  // Add chart image with border and shadow effect
+  // Shadow effect (simulated by multiple rectangles with decreasing opacity)
+  for (let i = 0; i < 3; i++) {
+    pdf.setFillColor(0, 0, 0, 0.05 - (i * 0.015));
+    pdf.roundedRect(17 - i, 87 - i, 176 + (i*2), 100 + (i*2), 4, 4, 'F');
+  }
+  
+  // White background for chart
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(15, 85, 180, 100, 4, 4, 'F');
+  
+  // Add chart image
+  pdf.addImage(imgData, "PNG", 25, 90, 160, 90);
+  
+  // Add explanation in a nice formatted box
+  pdf.setFillColor(...colors.light);
+  pdf.roundedRect(15, 195, 180, 30, 4, 4, 'F');
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.1);
+  pdf.roundedRect(15, 195, 180, 30, 4, 4, 'S');
+  
+  pdf.setFont("helvetica", "italic");
+  pdf.setFontSize(9);
+  pdf.setTextColor(...colors.dark);
+  
+  // Add analysis title
+  pdf.setFont("helvetica", "bold");
+  pdf.text("ANALYSIS:", 20, 202);
+  pdf.setFont("helvetica", "normal");
+  
+  // Wrap explanation text
+  const wrappedText = pdf.splitTextToSize(explanation, 170);
+  pdf.text(wrappedText, 20, 208);
+  
+  // Add footer with pagination and confidentiality notice
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(8);
+  pdf.setTextColor(...colors.warning);
+  pdf.text("CONFIDENTIAL", 20, 280);
+  
+  pdf.setTextColor(...colors.dark);
+  pdf.text(`Total Reports: ${filteredReports.length}`, 105, 280, { align: "center" });
+  
+  pdf.setFont("helvetica", "normal");
+  pdf.text("Page 1 of 1", 190, 280, { align: "right" });
+  
+  // Add bottom border
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.line(15, 283, 195, 283);
+  
+  // Add QR code placeholder (a simple square for now)
+  pdf.setFillColor(...colors.secondary);
+  pdf.rect(170, 240, 20, 20, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(6);
+  pdf.text("SCAN FOR\nDASHBOARD", 180, 250, { align: "center" });
+  
+  pdf.save(`${fileName}.pdf`);
+};
+
+// Enhanced comprehensive PDF report generation
+const generateOverallPDF = async () => {
+  const pdf = new jsPDF({
+    orientation: "portrait",
+    unit: "mm",
+    format: "a4"
+  });
+  
+  // Define consistent styling
+  const colors = {
+    primary: [52, 152, 219],  // #3498db
+    secondary: [44, 62, 80],  // #2c3e50
+    accent: [46, 204, 113],   // #2ecc71
+    warning: [231, 76, 60],   // #e74c3c
+    light: [236, 240, 241],   // #ecf0f1
+    dark: [52, 73, 94]        // #34495e
+  };
+  
+  // Create cover page
+  // Background color
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Header banner
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 40, 'F');
+  
+  // Title text
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(24);
+  pdf.text("WASTE MANAGEMENT", 105, 22, { align: "center" });
+  pdf.text("SYSTEM REPORT", 105, 34, { align: "center" });
+  
+  // Add date panel
+  pdf.setFillColor(...colors.secondary);
+  pdf.rect(0, 50, 210, 20, 'F');
+  
+  const today = new Date();
+  const formattedDate = today.toLocaleDateString('en-US', { 
+    year: 'numeric', 
+    month: 'long', 
+    day: 'numeric' 
+  });
+  
+  pdf.setFontSize(14);
+  pdf.text(formattedDate, 105, 62, { align: "center" });
+  
+  // Add document image placeholder (decorative element)
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(55, 90, 100, 100, 5, 5, 'F');
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.roundedRect(55, 90, 100, 100, 5, 5, 'S');
+  
+  // Add an icon placeholder
+  pdf.setFillColor(...colors.accent);
+  pdf.circle(105, 140, 30, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(40);
+  pdf.text("WMS", 105, 152, { align: "center" });
+  
+  // Add university information
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(16);
+  pdf.text("TECHNOLOGICAL UNIVERSITY OF THE PHILIPPINES", 105, 210, { align: "center" });
+  pdf.setFontSize(12);
+  pdf.text("BACHELOR OF SCIENCE IN INFORMATION TECHNOLOGY", 105, 220, { align: "center" });
+  pdf.setFontSize(10);
+  pdf.text("Km. 14 East Service Road, Western Bicutan, Taguig City 1630", 105, 230, { align: "center" });
+  pdf.text("Metro Manila, Philippines", 105, 238, { align: "center" });
+  
+  // Add confidential mark
+  pdf.setTextColor(...colors.warning);
+  pdf.setFontSize(12);
+  pdf.text("CONFIDENTIAL", 105, 260, { align: "center" });
+  
+  // Add report ID
+  const reportId = "WMS-" + Math.floor(Math.random() * 1000000).toString().padStart(6, '0');
+  pdf.setTextColor(...colors.dark);
+  pdf.setFontSize(10);
+  pdf.text(`Report ID: ${reportId}`, 105, 270, { align: "center" });
+  
+  // Add filter summary
+  let filterText = "Filters: ";
+  if (dateRange.start && dateRange.end) filterText += `Date range: ${dateRange.start} to ${dateRange.end}, `;
+  if (selectedStatus) filterText += `Status: ${selectedStatus}, `;
+  if (selectedClass) filterText += `Class: ${selectedClass}, `;
+  if (selectedLocation) filterText += `Location: ${selectedLocation}, `;
+  if (minConfidence > 0) filterText += `Min Confidence: ${minConfidence}%, `;
+  
+  // Remove trailing comma and space
+  filterText = filterText === "Filters: " 
+    ? "No filters applied" 
+    : filterText.slice(0, -2);
+  
+  pdf.setFontSize(8);
+  const splitFilterText = pdf.splitTextToSize(filterText, 170);
+  pdf.text(splitFilterText, 105, 280, { align: "center" });
+  
+  // Prepare charts array
+  const charts = [
+    {
+      ref: barChartRef,
+      title: "Number of Reports per Detected Class",
+      explanation: getBarChartExplanation(),
+    },
+    {
+      ref: lineChartRef,
+      title: "Reports Over Time",
+      explanation: getLineChartExplanation(),
+    },
+    {
+      ref: pieChartRef,
+      title: "Status Distribution",
+      explanation: getPieChartExplanation(),
+    },
+    {
+      ref: doughnutChartRef,
+      title: "Confidence Level Distribution",
+      explanation: getDoughnutChartExplanation(),
+    },
+    {
+      ref: polarAreaChartRef,
+      title: "Reports by Location",
+      explanation: getPolarAreaChartExplanation(),
+    },
+  ];
+  
+  // Add table of contents
+  pdf.addPage();
+  
+  // Background color
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Add header
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 30, 'F');
+  
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(16);
+  pdf.text("TABLE OF CONTENTS", 105, 18, { align: "center" });
+  
+  // Add content list
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(14);
+  pdf.text("Report Contents", 20, 40);
+  
+  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(...colors.primary);
+  pdf.line(20, 43, 190, 43);
+  
+  pdf.setFontSize(12);
+  pdf.setFont("helvetica", "normal");
+  
+  let yPosition = 55;
+  for (let i = 0; i < charts.length; i++) {
+    pdf.text(`${i + 1}. ${charts[i].title}`, 25, yPosition);
+    pdf.text(`Page ${i + 3}`, 180, yPosition, { align: "right" });
+    yPosition += 12;
+  }
+  
+  pdf.text(`6. Summary and Recommendations`, 25, yPosition);
+  pdf.text(`Page ${charts.length + 3}`, 180, yPosition, { align: "right" });
+  
+  // Add footer
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.line(15, 270, 195, 270);
+  
+  pdf.setFontSize(8);
+  pdf.text(`Report ID: ${reportId}`, 20, 280);
+  pdf.text(`Generated: ${formattedDate}`, 105, 280, { align: "center" });
+  pdf.text(`Page 2 of ${charts.length + 3}`, 190, 280, { align: "right" });
+  
+  // Add each chart to a new page
+  for (let i = 0; i < charts.length; i++) {
+    pdf.addPage();
+    
+    // Background color
+    pdf.setFillColor(245, 247, 250);
+    pdf.rect(0, 0, 210, 297, 'F');
+    
+    // Add header with number
+    pdf.setFillColor(...colors.primary);
+    pdf.rect(0, 0, 210, 30, 'F');
+    
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(16);
+    pdf.text(`${i + 1}. ${charts[i].title}`, 105, 18, { align: "center" });
+    
+    // Create chart image
+    const canvas = charts[i].ref.current.canvas;
+    const imgData = await html2canvas(canvas).then((canvas) => canvas.toDataURL("image/png"));
+    
+    // Add chart image with shadow effect
+    for (let j = 0; j < 3; j++) {
+      pdf.setFillColor(0, 0, 0, 0.05 - (j * 0.015));
+      pdf.roundedRect(17 - j, 47 - j, 176 + (j*2), 110 + (j*2), 4, 4, 'F');
+    }
+    
+    // White background for chart
+    pdf.setFillColor(255, 255, 255);
+    pdf.roundedRect(15, 45, 180, 110, 4, 4, 'F');
+    
+    // Add chart image
+    pdf.addImage(imgData, "PNG", 25, 50, 160, 100);
+    
+    // Add data summary box
+    pdf.setFillColor(...colors.light);
+    pdf.roundedRect(15, 165, 180, 45, 4, 4, 'F');
+    pdf.setDrawColor(...colors.primary);
+    pdf.setLineWidth(0.2);
+    pdf.roundedRect(15, 165, 180, 45, 4, 4, 'S');
+    
+    // Add analysis title
+    pdf.setTextColor(...colors.primary);
+    pdf.setFontSize(12);
+    pdf.setFont("helvetica", "bold");
+    pdf.text("ANALYSIS AND INSIGHTS", 20, 175);
+    
+    // Add analysis content
+    pdf.setTextColor(...colors.dark);
+    pdf.setFontSize(10);
+    pdf.setFont("helvetica", "normal");
+    const wrappedExplanation = pdf.splitTextToSize(charts[i].explanation, 170);
+    pdf.text(wrappedExplanation, 20, 185);
+    
+    // Add key metrics box if there are any
+    if (i === 0) { // For example, adding specific metrics to the first chart
+      pdf.setFillColor(255, 255, 255);
+      pdf.roundedRect(15, 220, 180, 30, 4, 4, 'F');
+      
+      pdf.setTextColor(...colors.primary);
+      pdf.setFontSize(11);
+      pdf.setFont("helvetica", "bold");
+      pdf.text("KEY METRICS", 20, 230);
+      
+      pdf.setTextColor(...colors.dark);
+      pdf.setFontSize(9);
+      pdf.setFont("helvetica", "normal");
+      pdf.text(`• Total Reports: ${filteredReports.length}`, 25, 240);
+      
+      // Example: dynamic data point based on the chart
+      const detectedClassCounts = filteredReports.reduce((acc, report) => {
+        acc[report.detectedClass] = (acc[report.detectedClass] || 0) + 1;
+        return acc;
+      }, {});
+      
+      const mostFrequentClass = Object.keys(detectedClassCounts).reduce((a, b) =>
+        detectedClassCounts[a] > detectedClassCounts[b] ? a : b, ""
+      );
+      
+      pdf.text(`• Most Common Class: ${mostFrequentClass} (${detectedClassCounts[mostFrequentClass] || 0} reports)`, 100, 240);
+    }
+    
+    // Add footer
+    pdf.setDrawColor(...colors.primary);
+    pdf.setLineWidth(0.5);
+    pdf.line(15, 270, 195, 270);
+    
+    pdf.setFontSize(8);
+    pdf.text(`Report ID: ${reportId}`, 20, 280);
+    pdf.text(`Generated: ${formattedDate}`, 105, 280, { align: "center" });
+    pdf.text(`Page ${i + 3} of ${charts.length + 3}`, 190, 280, { align: "right" });
+  }
+  
+  // Add a summary and recommendations page
+  pdf.addPage();
+  
+  // Background color
+  pdf.setFillColor(245, 247, 250);
+  pdf.rect(0, 0, 210, 297, 'F');
+  
+  // Add header with number
+  pdf.setFillColor(...colors.primary);
+  pdf.rect(0, 0, 210, 30, 'F');
+  
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(16);
+  pdf.text("6. Summary and Recommendations", 105, 18, { align: "center" });
+  
+  // Add summary content
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(14);
+  pdf.text("Executive Summary", 20, 45);
+  
+  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(...colors.primary);
+  pdf.line(20, 48, 190, 48);
+  
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(...colors.dark);
+  
+  // Create a summary based on the data
+  let summaryText = "This comprehensive report provides an analysis of waste management data ";
+  summaryText += "collected from various locations. ";
+  summaryText += `A total of ${filteredReports.length} reports were analyzed across ${availableLocations.length} different locations. `;
+  
+  if (filteredReports.length > 0) {
+    // Get most common class
+    const detectedClassCounts = filteredReports.reduce((acc, report) => {
+      acc[report.detectedClass] = (acc[report.detectedClass] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const mostFrequentClass = Object.keys(detectedClassCounts).reduce((a, b) =>
+      detectedClassCounts[a] > detectedClassCounts[b] ? a : b, ""
+    );
+    
+    // Get most common location
+    const locationCounts = filteredReports.reduce((acc, report) => {
+      acc[report.location] = (acc[report.location] || 0) + 1;
+      return acc;
+    }, {});
+    
+    const mostFrequentLocation = Object.keys(locationCounts).reduce((a, b) =>
+      locationCounts[a] > locationCounts[b] ? a : b, ""
+    );
+    
+    summaryText += `The most commonly reported waste class was "${mostFrequentClass}" `;
+    summaryText += `and the location with the highest number of reports was "${mostFrequentLocation}". `;
+    
+    // Add confidence information
+    const avgConfidence = filteredReports.reduce((sum, report) => sum + report.confidence, 0) / filteredReports.length;
+    summaryText += `The average confidence score of the detection system was ${avgConfidence.toFixed(1)}%. `;
+  }
+  
+  summaryText += "The data presented in this report serves as a foundation for developing targeted ";
+  summaryText += "waste management strategies and resource allocation.";
+  
+  const wrappedSummary = pdf.splitTextToSize(summaryText, 170);
+  pdf.text(wrappedSummary, 20, 60);
+  
+  // Add recommendations section
+  pdf.setTextColor(...colors.secondary);
+  pdf.setFontSize(14);
+  pdf.setFont("helvetica", "bold");
+  pdf.text("Key Recommendations", 20, 100);
+  
+  pdf.setLineWidth(0.2);
+  pdf.setDrawColor(...colors.primary);
+  pdf.line(20, 103, 190, 103);
+  
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(...colors.dark);
+  
+  const recommendations = [
+    "Increase monitoring frequency in high-activity locations to ensure timely waste collection.",
+    "Implement additional waste classification training to improve detection accuracy.",
+    "Deploy more collection resources to areas with highest waste concentration.",
+    "Establish a regular reporting cycle to track improvements over time.",
+    "Review and calibrate detection systems to improve confidence scores for all waste classes."
+  ];
+  
+  let recY = 115;
+  for (let i = 0; i < recommendations.length; i++) {
+    pdf.setFillColor(...colors.accent);
+    pdf.circle(25, recY, 1.5, 'F');
+    
+    const wrappedRec = pdf.splitTextToSize(recommendations[i], 160);
+    pdf.text(wrappedRec, 30, recY);
+    recY += (wrappedRec.length * 6) + 5;
+  }
+  
+  // Add a next steps box
+  pdf.setFillColor(255, 255, 255);
+  pdf.roundedRect(15, 180, 180, 60, 4, 4, 'F');
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.2);
+  pdf.roundedRect(15, 180, 180, 60, 4, 4, 'S');
+  
+  pdf.setTextColor(...colors.primary);
+  pdf.setFontSize(12);
+  pdf.setFont("helvetica", "bold");
+  pdf.text("NEXT STEPS", 20, 190);
+  
+  pdf.setTextColor(...colors.dark);
+  pdf.setFontSize(9);
+  pdf.setFont("helvetica", "normal");
+  
+  const nextSteps = [
+    "Schedule a review meeting with stakeholders to discuss findings.",
+    "Develop an action plan addressing the identified issues within 2 weeks.",
+    "Allocate resources based on report insights for the next quarter.",
+    "Set up regular monitoring procedures to track improvement metrics.",
+    "Plan for a follow-up analysis in 3 months to measure progress."
+  ];
+  
+  let nextY = 200;
+  for (let i = 0; i < nextSteps.length; i++) {
+    pdf.setFillColor(...colors.secondary);
+    pdf.rect(20, nextY - 3, 4, 4, 'F');
+    pdf.setTextColor(255, 255, 255);
+    pdf.setFontSize(7);
+    pdf.setFont("helvetica", "bold");
+    pdf.text((i + 1).toString(), 22, nextY);
+    
+    pdf.setTextColor(...colors.dark);
+    pdf.setFontSize(9);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(nextSteps[i], 30, nextY);
+    nextY += 8;
+  }
+  
+  // Add footer
+  pdf.setDrawColor(...colors.primary);
+  pdf.setLineWidth(0.5);
+  pdf.line(15, 270, 195, 270);
+  
+  pdf.setFontSize(8);
+  pdf.text(`Report ID: ${reportId}`, 20, 280);
+  pdf.text(`Generated: ${formattedDate}`, 105, 280, { align: "center" });
+  pdf.text(`Page ${charts.length + 3} of ${charts.length + 3}`, 190, 280, { align: "right" });
+  
+  pdf.save("Waste_Management_System_Report.pdf");
+};
